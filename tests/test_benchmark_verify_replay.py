@@ -94,16 +94,21 @@ def test_each_marked_finding_is_replayed_with_every_excerpt(tmp_path, monkeypatc
     findings = tmp_path / "findings.json"
     findings.write_text(json.dumps([{**row, "version": "planted", "verdict": "right"}, {**row, "id": 2, "version": "clean", "verdict": "wrong"},
                                     {**row, "id": 3, "version": "clean", "verdict": "wrong"}]), encoding="utf-8")
-    model = FakeModel('{"real": "yes"}', '{"real": "no"}', '{"real": "yes"}', '{"real": "yes"}', '{"real": "yes"}', '{"real": "no"}', name="gpt-oss:20b")
+    yes, no = '{"real": "yes"}', '{"real": "no"}'
+    model = FakeModel(yes, no, yes, no, yes, '{"real": "ye', no, Reply("", "gpt-oss:20b", 0, error="timed out"), name="gpt-oss:20b")
     monkeypatch.setattr(verify_replay, "Model", lambda *_, **__: model)
     for shard in ("1/2", "2/2"):
         monkeypatch.setattr(sys, "argv", ["verify_replay.py", "--findings", str(findings), "--model", "gpt-oss:20b", "--shard", shard, "--out", str(tmp_path / shard[0])])
         assert verify_replay.main() == 0
     rows = verify_replay.planted._read(tmp_path / "1" / "verify.csv")
     assert [(row["id"], row["excerpt"], row["kept"]) for row in rows] == [
-        ("1", "today", "yes"), ("1", "again", ""), ("1", "wider", "yes"), ("3", "today", "yes"), ("3", "again", "yes"), ("3", "wider", "")]
-    assert ["last = 3" in row["prompt"] for row in rows] == [False, False, True] * 2
-    assert ["total = value - 1" in row["prompt"] for row in rows] == [True] * 3 + [False] * 3
+        ("1", "today", "yes"), ("1", "again", "no"), ("1", "wider", "yes"), ("1", "reordered", "no"),
+        ("3", "today", "yes"), ("3", "again", "unread"), ("3", "wider", "no"), ("3", "reordered", "unread")]
+    assert [row["error"] for row in rows] == [""] * 7 + ["timed out"]
+    assert ["last = 3" in row["prompt"] for row in rows] == [False, False, True, False] * 2
+    assert ["total = value - 1" in row["prompt"] for row in rows] == [True] * 4 + [False] * 4
     assert rows[1]["answer"] == '{"real": "no"}' and rows[0]["prompt"] == rows[1]["prompt"]
+    code, finding = rows[0]["prompt"].split("\n\n")
+    assert finding.startswith("The finding, on line 2:") and rows[3]["prompt"] == f"{finding}\n\n{code}"
     assert "wider: right kept 1 of 1, wrong dropped 1 of 1" in capsys.readouterr().out
-    assert [row["id"] for row in verify_replay.planted._read(tmp_path / "2" / "verify.csv")] == ["2"] * 3
+    assert [row["id"] for row in verify_replay.planted._read(tmp_path / "2" / "verify.csv")] == ["2"] * 4
