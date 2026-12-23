@@ -77,8 +77,7 @@ jobs:
       - name: Fetch the PRs once, for every job
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          BUGS: ${{ inputs.bugs }}
-        run: python benchmark/planted.py fetch --bugs "$BUGS"
+        run: python benchmark/planted.py fetch --bugs benchmark/verify_findings.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: planted-cache
@@ -110,20 +109,13 @@ jobs:
           MODEL: ${{ matrix.model }}
           STRATUM_OLLAMA_ROOT: ${{ runner.temp }}/ollama
         run: bash scripts/start-ollama.sh "$MODEL"
-      - name: Review this shard's cases
+      - name: Replay verify on this shard's marked findings
+        # For bench/verify-wider only: not a benchmark run. Start it with clean=false, or every shard runs twice.
         env:
           MODEL: ${{ matrix.model }}
           SHARD: ${{ matrix.shard }}/${{ matrix.of }}
-          VERSION: ${{ matrix.version }}
-          BUGS: ${{ inputs.bugs }}
-          SET: ${{ inputs.set }}
-          POLICY: ${{ inputs.policy }}
           OUT: raw/${{ matrix.safe }}-${{ matrix.version }}-${{ matrix.shard }}
-        run: |
-          args=(--bugs "$BUGS" --model "$MODEL@http://localhost:11434/v1" --shard "$SHARD" --set "$SET" --out "$OUT")
-          if [ "$VERSION" = clean ]; then args+=(--clean); fi
-          if [ -n "$POLICY" ]; then args+=(--policy "$POLICY" --variant "$(basename "$POLICY" .yml)"); fi
-          python benchmark/planted.py run "${args[@]}"
+        run: python benchmark/verify_replay.py --findings benchmark/verify_findings.json --model "$MODEL@http://localhost:11434/v1" --shard "$SHARD" --out "$OUT"
       - if: always()
         run: tail -n 50 "$RUNNER_TEMP/ollama.log" || true
       - name: Memory
@@ -259,10 +251,6 @@ jobs:
         with:
           pattern: result-*
           path: results/raw/
-      - name: Score
-        run: |
-          python benchmark/planted.py score results
-          cat results/summary.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: planted-results
