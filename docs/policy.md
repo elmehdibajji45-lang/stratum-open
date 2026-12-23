@@ -41,7 +41,7 @@ Keys marked † came after 0.3.0, which warns about them and ignores them.
 | `review.rules` | `[]` | Your own review rules, [in plain words](tuning.md#too-few-bugs-found) |
 | `review.instruction_files` † | `[]` | Up to 5 of your own files, such as `AGENTS.md`, [to use as review rules](tuning.md#use-the-rules-youve-already-written) |
 | `review.ignore_paths` | See below | Files the model never sees. The checks still read them. Setting this replaces the list |
-| `review.context_lines` | `0` | *profile.* Unchanged lines to show around each change. `gpt-oss` gets 10 after 0.3.0 |
+| `review.context_lines` | `0` | *profile.* Unchanged lines to show around each change. Above 0, `review.verify` is shown as many as fit in 6,000 characters. `gpt-oss` gets 10 after 0.3.0 |
 | `review.max_chunks` | `3` | How many chunks of a big diff to send. The rest is listed as not reviewed |
 | `review.large_patch` | `clip` | `clip` or `skip`: cut a file that's too big for one call, or leave it out |
 | `review.diff_format` | `interleaved` | *profile.* `interleaved` or `split`: show old and new lines together or apart |

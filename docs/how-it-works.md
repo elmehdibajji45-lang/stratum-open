@@ -35,7 +35,7 @@ The model never gets your repository. It gets:
 - the names of the changed files, and the diff of those it's allowed to read;
 - your `review.rules`, and the start of any [instruction files](tuning.md#use-the-rules-youve-already-written) you listed;
 - a few lines from your [project history](project-history.md), such as "this file is a hotspot";
-- with `review.context_lines`, that many unchanged lines around each change;
+- with `review.context_lines`, that many unchanged lines around each change, and when `review.verify` checks a finding, as much of the file around it as fits in 6,000 characters;
 - on a later push, what it already found, so it doesn't say it again.
 
 Files that match `review.ignore_paths` are never sent. By default those are lockfiles, minified and vendored code, and everything in `.github/`. The checks still read them.

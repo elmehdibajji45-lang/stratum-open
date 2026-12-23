@@ -1,13 +1,15 @@
 import json
 
+import pytest
 from fakes import FakeGitHub, FakeModel
 from test_model import FakeSession
 
 from stratum_open.diff import parse_diff, render, with_context
+from stratum_open.engine import analyze
 from stratum_open.model import Model
 from stratum_open.policy import parse_policy
 from stratum_open.profiles import apply
-from stratum_open.review import review
+from stratum_open.review import VERIFY_CHARS, _excerpt, review
 from stratum_open.runner import Context, review_pull
 
 SOURCE = [f"line {n}" for n in range(1, 21)]
@@ -53,6 +55,8 @@ def test_the_start_and_end_of_the_file_and_a_removal():
     hunks = with_context(file, "first\na\nb\nc\n", 5).hunks
     assert [new for _, _, new in numbers(hunks[0])] == [1, 2, 3]  # nothing before line 1; up to the next hunk
     assert numbers(hunks[1]) == numbers(file.hunks[1])  # removed lines only: left as they were
+    whole = with_context(file, "first\na\nb\nc\ne\n", None).hunks
+    assert [new for hunk in whole for _, _, new in numbers(hunk)] == [1, 2, 3, 4, None, 5]  # every line of the file, there too
 
 
 def test_a_finding_on_a_context_line_is_about_the_whole_file():
@@ -65,6 +69,42 @@ def test_a_finding_on_a_context_line_is_about_the_whole_file():
     result = review(title="t", description="", files=[file], policy=policy, model=model, contents={"x.py": TEXT})
     assert "     3    line 3" in model.prompts[0][1]  # the model reads around the hunk
     assert {f.title: f.line_start for f in result.findings} == {"Wrong value": None, "Bad addition": 6}  # GitHub can't take line 3
+
+
+RENAMED = DIFF.replace("--- a/x.py", "similarity index 90%\nrename from old.py\nrename to x.py\n--- a/old.py")
+
+
+@pytest.mark.parametrize("diff", [DIFF, RENAMED])
+@pytest.mark.parametrize("file_reviews", [0, 1])
+@pytest.mark.parametrize("context_lines, text, filled", [(1, TEXT, True), (0, TEXT, False), (1, None, False), (1, "\n".join(SOURCE), False)])
+def test_the_verifier_is_shown_the_file_around_the_change(diff, file_reviews, context_lines, text, filled):
+    found = json.dumps({"summary": "", "findings": [
+        {"file": "x.py", "code": "added A", "line": 6, "severity": "high", "title": "Bad addition", "detail": "A is wrong.", "fix": "Fix it."}]})
+    model = FakeModel(found, *['{"findings": []}'] * file_reviews, '{"real": "yes"}')
+    policy = parse_policy(f"review:\n  profile: small\n  context_lines: {context_lines}\n  verify: strict\n  file_reviews: {file_reviews}\n  lens_files: 0\n")
+    result = analyze(title="t", description="", files=parse_diff(diff), policy=policy, model=model, contents={"x.py": text} if text else None)
+    *read, (_, asked) = model.prompts
+    assert "     6 +  added A" in asked and "    12 +  added B" in asked and "The finding, on line 6:" in asked
+    assert ("     1    line 1\n" in asked, "    22    line 20\n" in asked) == (filled, filled)
+    assert all("line 20" not in prompt for _, prompt in read)  # the review itself still gets context_lines
+    assert [f.line_start for f in result.findings] == [6]
+
+
+@pytest.mark.parametrize("style", ["interleaved", "split"])
+def test_the_verifier_is_shown_whole_hunks_and_as_much_around_them_as_fits(style):
+    source = [f"value_{n} = compute({n})" for n in range(1, 1001)]
+    new = source[:399] + ["import os", "import re"] + source[400:]  # line 400 became two
+    body = "".join(f" {line}\n" for line in source[340:399]) + f"-{source[399]}\n+import os\n+import re\n" + "".join(f" {line}\n" for line in source[400:403])
+    [file] = parse_diff(f"diff --git a/x.py b/x.py\n--- a/x.py\n+++ b/x.py\n@@ -341,63 +341,64 @@ def f\n{body}")
+    rows = _excerpt(file, 400, style, "\n".join(new)).split("\n")
+    assert VERIFY_CHARS - 200 < len("\n".join(rows)) <= VERIFY_CHARS
+    shown = [int(row[:6]) for row in rows if row[:6].strip()[:1].isdigit()]
+    assert shown == list(range(shown[0], shown[-1] + 1)) and shown[0] < 341 and shown[-1] > 404  # the long hunk whole, and more on both sides
+    assert {row for row in rows if row[7:8] in ("+", "-")} == {"   400 +  import os", "   401 +  import re", f"       -  {source[399]}"}
+
+    long = new[:300] + ["x" * VERIFY_CHARS] + new[301:]
+    assert "xxx" not in _excerpt(file, 400, style, "\n".join(long))  # it stops before a line that doesn't fit
+    assert _excerpt(file, 400, style, "\n".join(source)) == _excerpt(file, 400, style) == render(file, style=style)  # stale text, no text
 
 
 def test_the_runner_fetches_the_text_when_the_profile_shows_context():

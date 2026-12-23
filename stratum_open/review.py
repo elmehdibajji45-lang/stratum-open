@@ -14,7 +14,8 @@ from __future__ import annotations
 import json
 import re
 import traceback
-from dataclasses import dataclass, field
+from bisect import bisect_right
+from dataclasses import dataclass, field, replace
 from typing import Any, Callable
 
 from stratum_open import diff as diffs
@@ -330,7 +331,7 @@ def review(
     if policy.review.quiet:  # before the verify pass, so one claim costs one call
         result.findings = _one_per_claim(result.findings)
     if policy.review.verify in VERIFY_PROMPTS and result.findings:
-        result.findings = _verified(result, by_path, policy, model, log)
+        result.findings = _verified(result, by_path, policy, model, contents, log)
     return result
 
 
@@ -479,16 +480,18 @@ def _same_place(a: Finding, b: Finding) -> bool:
 
 
 def _verified(result: ReviewResult, by_path: dict[str, FileDiff], policy: Policy, model: Model,
-              log: Callable[[str, str], None] | None) -> list[Finding]:
-    kept, dropped = verify_findings(result.findings, list(by_path.values()), policy, model, result.calls, log)
+              contents: dict[str, str] | None, log: Callable[[str, str], None] | None) -> list[Finding]:
+    kept, dropped = verify_findings(result.findings, list(by_path.values()), policy, model, result.calls, log, contents)
     result.dropped += dropped
     return kept
 
 
 def verify_findings(findings: list[Finding], files: list[FileDiff], policy: Policy, model: Model,
-                    calls: list[dict[str, Any]], log: Callable[[str, str], None] | None = None) -> tuple[list[Finding], int]:
+                    calls: list[dict[str, Any]], log: Callable[[str, str], None] | None = None,
+                    contents: dict[str, str] | None = None) -> tuple[list[Finding], int]:
     """`review.verify`: one short call per finding, asking the model whether
-    it's a real defect, with the code around it. `strict` expects most
+    it's a real defect, with the code around it: with `review.context_lines`
+    on, as much of the file as fits, from `contents`. `strict` expects most
     findings to be wrong; `lenient` has the model work the case through
     first. A failed or unclear answer keeps the finding. Each call is added
     to `calls`; returns the findings kept and how many were dropped."""
@@ -500,7 +503,8 @@ def verify_findings(findings: list[Finding], files: list[FileDiff], policy: Poli
         if file is None or finding.line_start is None:
             kept.append(finding)
             continue
-        code = _excerpt(file, finding.line_start, policy.review.diff_format)
+        text = (contents or {}).get(finding.path) if policy.review.context_lines > 0 else None
+        code = _excerpt(file, finding.line_start, policy.review.diff_format, text)
         user = f"The changed code:\n{code}\n\nThe finding, on line {finding.line_start}:\n{finding.title}: {finding.detail}"
         reply, call = call_model(model, system, user, max_tokens)
         call["pass"] = "verify"
@@ -550,15 +554,27 @@ def _verification_rejected(value: Any) -> bool:
     return _REJECTION_REASON.fullmatch(reason) is not None
 
 
-def _excerpt(file: FileDiff, line: int, style: str) -> str:
+def _excerpt(file: FileDiff, line: int, style: str, text: str | None = None) -> str:
     """The hunks within VERIFY_LINES of `line`, cut to VERIFY_CHARS around
     `line` itself, so a long hunk can't leave the flagged line out of what
-    the verifier is shown."""
+    the verifier is shown. When they leave room, and the file's new `text` is
+    there, they're shown with as many lines before and after them as fit."""
     near = [h for h in file.hunks if any(l.new is not None and abs(l.new - line) <= VERIFY_LINES for l in h.lines)]
-    text = diffs.render(file, near or file.hunks, style=style)
-    if len(text) <= VERIFY_CHARS:
-        return text
-    rows = text.split("\n")
+    shown = diffs.render(file, near or file.hunks, style=style)
+    if len(shown) <= VERIFY_CHARS:
+        whole = diffs.with_context(file, text, None)
+        if whole is file or not near:
+            return shown
+        # Shown as one hunk: the lines follow each other, and `render` leaves out those of a hunk that only removes.
+        lines = [l for h in whole.hunks for l in h.lines]
+        start, end = lines.index(near[0].lines[0]), lines.index(near[-1].lines[-1])
+
+        def filled(more: int) -> str:
+            return diffs.render(file, [replace(near[0], lines=lines[max(start - more, 0):end + more + 1])], style=style)
+
+        fit = bisect_right(range(len(lines)), VERIFY_CHARS, key=lambda more: len(filled(more)))
+        return filled(fit - 1) if fit else shown
+    rows = shown.split("\n")
     at = next((i for i, row in enumerate(rows) if row.startswith(f"{line:>6} ")), len(rows) // 2)
     start = end = at
     size = len(rows[0]) + len(rows[at]) + 2

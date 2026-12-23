@@ -157,7 +157,7 @@ def analyze(
 
     # The chunked review verifies its own findings; the per-file passes' go through the same check here.
     if large is not None and large.findings and policy.review.verify in VERIFY_PROMPTS:
-        large.findings, dropped = verify_findings(large.findings, files, policy, model, large.calls, log)
+        large.findings, dropped = verify_findings(large.findings, files, policy, model, large.calls, log, contents)
         large.dropped += dropped
 
     found = anchor_to_diff(checks + list(extra_findings) + (large.findings if large else []) + (result.findings if result else []), files)

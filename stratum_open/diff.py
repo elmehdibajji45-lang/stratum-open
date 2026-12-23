@@ -285,13 +285,14 @@ def render(file: FileDiff, hunks: Iterable[Hunk] | None = None, style: str = "in
     return "\n".join(lines)
 
 
-def with_context(file: FileDiff, text: str | None, lines: int) -> FileDiff:
+def with_context(file: FileDiff, text: str | None, lines: int | None) -> FileDiff:
     """A copy of `file` with up to `lines` more unchanged lines from its new
-    text before and after each hunk, for the model to read around the change.
+    text before and after each hunk (None: every line of the file, in one of
+    the hunks), for the model to read around the change.
     Findings are placed against the diff itself, never this copy: GitHub only
     takes comments on the lines its own diff shows. The text must agree with
     the diff's new lines, so a stale copy changes nothing."""
-    if not text or lines <= 0 or file.binary or not file.hunks:
+    if not text or lines is not None and lines <= 0 or file.binary or not file.hunks:
         return file
     # Split on "\n" only, as parse_diff does: str.splitlines() also breaks on
     # U+2028 and the like, which would shift every later line number.
@@ -301,10 +302,11 @@ def with_context(file: FileDiff, text: str | None, lines: int) -> FileDiff:
     if any(line.new is not None and (line.new > len(source) or source[line.new - 1] != line.text)
            for hunk in file.hunks for line in hunk.lines):
         return file
+    reach = len(source) if lines is None else lines
     hunks, covered = [], 0  # covered: the last new line already shown
     for index, hunk in enumerate(file.hunks):
         news = [line.new for line in hunk.lines if line.new is not None]
-        if not news or not any(line.kind == "+" for line in hunk.lines):
+        if not news or lines is not None and not any(line.kind == "+" for line in hunk.lines):
             hunks.append(hunk)  # removed lines only: rendered as a note, nothing to read around
             covered = max([covered, *news])
             continue
@@ -314,8 +316,8 @@ def with_context(file: FileDiff, text: str | None, lines: int) -> FileDiff:
         before_shift = hunk.new_start - hunk.old_start  # new - old for the unchanged lines before the hunk
         after_shift = (hunk.new_start + len(news)) - (hunk.old_start + len(olds))
         first, last = min(news), max(news)
-        pre = [Line(" ", source[n - 1], n - before_shift, n) for n in range(max(covered + 1, first - lines, 1), first)]
-        post = [Line(" ", source[n - 1], n - after_shift, n) for n in range(last + 1, min(stop - 1, last + lines) + 1)]
+        pre = [Line(" ", source[n - 1], n - before_shift, n) for n in range(max(covered + 1, first - reach, 1), first)]
+        post = [Line(" ", source[n - 1], n - after_shift, n) for n in range(last + 1, min(stop - 1, last + reach) + 1)]
         hunks.append(Hunk(hunk.old_start - len(pre), hunk.new_start - len(pre), hunk.header, pre + hunk.lines + post))
         covered = post[-1].new if post else last
     return replace(file, hunks=hunks)
