@@ -82,3 +82,28 @@ def test_verify_replay_matches_the_live_retained_ids(tmp_path, monkeypatch, caps
         if "right kept 1 of 1" in out:
             replay_retained.append(case_id)
     assert replay_retained == expected
+
+
+def test_each_marked_finding_is_replayed_with_every_excerpt(tmp_path, monkeypatch, capsys):
+    bug = {"repo": "example/repo", "pr": 1, "path": "sample.py", "line": 2, "find": "total = value + 1", "replace": "total = value - 1"}
+    (tmp_path / "bugs-2.json").write_text(json.dumps([bug]), encoding="utf-8")
+    monkeypatch.setattr(verify_replay.planted, "BUGS", tmp_path / "bugs.json")
+    monkeypatch.setattr(verify_replay.planted, "_head_contents", lambda *_: {"sample.py": "value = 1\ntotal = value + 1\nlast = 3\n"})
+    monkeypatch.setattr(verify_replay, "_fetch", lambda *_: ({"title": "Add a total", "body": None}, DIFF))
+    row = {"id": 1, "repo": "example/repo", "pr": 1, "path": "sample.py", "line": 2, "title": "Wrong total", "detail": "It's one off."}
+    findings = tmp_path / "findings.json"
+    findings.write_text(json.dumps([{**row, "version": "planted", "verdict": "right"}, {**row, "id": 2, "version": "clean", "verdict": "wrong"},
+                                    {**row, "id": 3, "version": "clean", "verdict": "wrong"}]), encoding="utf-8")
+    model = FakeModel('{"real": "yes"}', '{"real": "no"}', '{"real": "yes"}', '{"real": "yes"}', '{"real": "yes"}', '{"real": "no"}', name="gpt-oss:20b")
+    monkeypatch.setattr(verify_replay, "Model", lambda *_, **__: model)
+    for shard in ("1/2", "2/2"):
+        monkeypatch.setattr(sys, "argv", ["verify_replay.py", "--findings", str(findings), "--model", "gpt-oss:20b", "--shard", shard, "--out", str(tmp_path / shard[0])])
+        assert verify_replay.main() == 0
+    rows = verify_replay.planted._read(tmp_path / "1" / "verify.csv")
+    assert [(row["id"], row["excerpt"], row["kept"]) for row in rows] == [
+        ("1", "today", "yes"), ("1", "again", ""), ("1", "wider", "yes"), ("3", "today", "yes"), ("3", "again", "yes"), ("3", "wider", "")]
+    assert ["last = 3" in row["prompt"] for row in rows] == [False, False, True] * 2
+    assert ["total = value - 1" in row["prompt"] for row in rows] == [True] * 3 + [False] * 3
+    assert rows[1]["answer"] == '{"real": "no"}' and rows[0]["prompt"] == rows[1]["prompt"]
+    assert "wider: right kept 1 of 1, wrong dropped 1 of 1" in capsys.readouterr().out
+    assert [row["id"] for row in verify_replay.planted._read(tmp_path / "2" / "verify.csv")] == ["2"] * 3
