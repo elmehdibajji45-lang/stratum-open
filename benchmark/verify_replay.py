@@ -8,16 +8,14 @@ findings it keeps and how many wrong ones it drops.
     python benchmark/verify_replay.py --results benchmark/results/2026-11-07-planted-actions-cpu \\
         --model qwen2.5-coder:14b@http://localhost:11434/v1 --verify lenient
 
-With `--findings`, a JSON list of marked findings, each is asked about four
-times: with the diff's hunks alone (`today`), with the same again (`again`, how
-much the model's answer changes by itself), with the code around the hunks
-that the review saw, `review.context_lines` of it (`wider`), and with `today`'s
-text again but the finding before the code (`reordered`). The findings a review
-reported are those `today`'s prompt kept, so any other prompt tends to drop more
-of them, better or not; `reordered` shows how many more. verify.csv in `--out`
-has a row per call, with its prompt and answer; `kept` is `unread` when the
-finding stays only because the call failed or its answer couldn't be read (cut
-off, say).
+With `--findings`, a JSON list of marked findings, each is asked about twice:
+with the diff's hunks alone (`anchor`), and with the code around them up to
+VERIFY_CHARS (`filled`). This is the second run on these findings, and `anchor`
+is the prompt the first one (branch bench/verify-wider) called `today`, asked
+once more: it shows whether the two runs' answers can be compared. verify.csv in
+`--out` has a row per call, with its prompt and answer; `kept` is `unread` when
+the finding stays only because the call failed or its answer couldn't be read
+(cut off, say).
 
     python benchmark/verify_replay.py --findings benchmark/verify_findings.json --shard 1/6 \\
         --model gpt-oss:20b@http://localhost:11434/v1 --out results/verify-1
@@ -52,19 +50,15 @@ class OneFinding:
     """Answers the review's own calls with a marked finding, so that `review()`
     puts it, and nothing else, to the real model as it does its own."""
 
-    def __init__(self, model: Any, row: dict, reordered: bool = False):
+    def __init__(self, model: Any, row: dict):
         self.name = model.name
         self.model = model
         self.answer = json.dumps({"findings": [{"file": row["path"], **{key: row[key] for key in ("line", "title", "detail")}}]})
-        self.reordered = reordered
         self.asked: list[tuple[str, Reply]] = []
 
     def complete(self, system: str, user: str, **options: Any) -> Reply:
         if system not in [prompt for prompt, _ in VERIFY_PROMPTS.values()]:
             return Reply(self.answer, self.name, 0)
-        if self.reordered:
-            code, finding = user.split("\n\nThe finding, on line ")
-            user = f"The finding, on line {finding}\n\n{code}"
         reply = self.model.complete(system, user, **options)
         self.asked.append((user, reply))
         return reply
@@ -91,7 +85,7 @@ def main() -> int:
     else:
         rows = [row for path in sorted(Path(args.results).rglob("findings.csv")) for row in csv.DictReader(path.open(encoding="utf-8")) if row["model"] == name]
     k, n = (int(part) for part in args.shard.split("/"))
-    excerpts = ("today", "again", "wider", "reordered") if args.findings else ("today",)
+    excerpts = ("anchor", "filled") if args.findings else ("today",)
     kept = {(excerpt, verdict): [] for excerpt in excerpts for verdict in ("right", "wrong")}
     calls = []
     for row in rows[k - 1::n]:
@@ -104,10 +98,10 @@ def main() -> int:
         line = planted.original(bug, files) if clean else planted.plant(bug, files)
         for excerpt in excerpts:
             contents = None
-            if excerpt == "wider":
+            if excerpt == "filled":
                 contents = planted.with_line(planted._head_contents(bug["repo"], int(bug["pr"]), files), bug,
                                              None if bug["replace"] is None and not clean else line.text)
-            one = OneFinding(model, row, excerpt == "reordered")
+            one = OneFinding(model, row)
             result = review(title=pull["title"] if pull else "", description=pull["body"] if pull else "", files=files, policy=policy, model=one, contents=contents)
             if len(one.asked) != 1:  # a filter newer than the finding, say
                 print(f"{row['case']} {row['path']}:{row['line']} {excerpt}: verified {len(one.asked)} times, not counted", flush=True)
