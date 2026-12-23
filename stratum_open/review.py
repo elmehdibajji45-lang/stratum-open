@@ -281,9 +281,8 @@ def review(
     longest = max(system, logic_system, key=diffs.approx_tokens)
     budget = policy.review.context_tokens - diffs.approx_tokens(longest + skeleton) - OUTPUT_RESERVE_TOKENS - 450
     room = max(1000, budget)
-    wide = [widened(f, contents, policy, room - 1) for f in in_scope]  # `pack` counts one more a file
     packed = diffs.pack(
-        wide, room, policy.review.max_chunks,
+        [widened(f, contents, policy, room - 1) for f in in_scope], room, policy.review.max_chunks,  # `pack` counts one more a file
         skip=policy.ignored,
         priority=lambda f: (f.path in first) * 10**9 + (f.path in (hotspots or set())) * 1000 + f.additions + f.deletions,
         style=policy.review.diff_format, large=policy.review.large_patch,
@@ -331,7 +330,7 @@ def review(
     if policy.review.quiet:  # before the verify pass, so one claim costs one call
         result.findings = _one_per_claim(result.findings)
     if policy.review.verify in VERIFY_PROMPTS and result.findings:
-        result.findings = _verified(result, wide, policy, model, log)
+        result.findings = _verified(result, by_path, policy, model, log)
     return result
 
 
@@ -479,9 +478,9 @@ def _same_place(a: Finding, b: Finding) -> bool:
             and a.line_start <= b.line_end and b.line_start <= a.line_end)
 
 
-def _verified(result: ReviewResult, files: list[FileDiff], policy: Policy, model: Model,
+def _verified(result: ReviewResult, by_path: dict[str, FileDiff], policy: Policy, model: Model,
               log: Callable[[str, str], None] | None) -> list[Finding]:
-    kept, dropped = verify_findings(result.findings, files, policy, model, result.calls, log)
+    kept, dropped = verify_findings(result.findings, list(by_path.values()), policy, model, result.calls, log)
     result.dropped += dropped
     return kept
 
