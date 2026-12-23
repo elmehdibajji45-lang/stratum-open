@@ -1,4 +1,5 @@
 import json
+from difflib import unified_diff
 
 import pytest
 from fakes import FakeGitHub, FakeModel
@@ -105,6 +106,16 @@ def test_the_verifier_is_shown_whole_hunks_and_as_much_around_them_as_fits(style
     long = new[:300] + ["x" * VERIFY_CHARS] + new[301:]
     assert "xxx" not in _excerpt(file, 400, style, "\n".join(long))  # it stops before a line that doesn't fit
     assert _excerpt(file, 400, style, "\n".join(source)) == _excerpt(file, 400, style) == render(file, style=style)  # stale text, no text
+
+
+def test_the_verifier_is_shown_the_code_between_two_hunks_or_the_hunks_alone():
+    old = [f"value_{n} = '{'x' * 80}'" for n in range(1, 101)]
+    new = old[:29] + ["import os"] + old[29:56] + ["import re"] + old[56:]
+    [file] = parse_diff("diff --git a/x.py b/x.py\n" + "\n".join(unified_diff(old, new, "a/x.py", "b/x.py", lineterm="")))
+    shown = [int(row[:6]) for row in _excerpt(file, 30, "interleaved", "\n".join(new)).split("\n")[2:]]
+    assert shown == list(range(shown[0], shown[-1] + 1)) and shown[0] < 27 and shown[-1] > 61  # both hunks whole, and more on both sides
+    for text in ("\n".join(old), "\n".join(new[:40] + ["x" * VERIFY_CHARS] + new[41:])):  # stale, or a line between them that doesn't fit
+        assert _excerpt(file, 30, "interleaved", text) == render(file)
 
 
 def test_the_verifier_is_shown_a_note_for_each_hunk_that_only_removes():
