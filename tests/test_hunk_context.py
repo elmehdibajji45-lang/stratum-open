@@ -107,6 +107,13 @@ def test_the_verifier_is_shown_whole_hunks_and_as_much_around_them_as_fits(style
     assert _excerpt(file, 400, style, "\n".join(source)) == _excerpt(file, 400, style) == render(file, style=style)  # stale text, no text
 
 
+def test_the_verifier_is_shown_a_note_for_each_hunk_that_only_removes():
+    old = [f"line {n}" for n in range(1, 31)]
+    [file] = parse_diff("diff --git a/x.py b/x.py\n--- a/x.py\n+++ b/x.py\n@@ -9,4 +9,2 @@\n line 9\n-line 10\n-line 11\n line 12\n@@ -19,3 +17,2 @@\n line 19\n-line 20\n line 21\n")
+    shown = _excerpt(file, 9, "interleaved", "\n".join(old[:9] + old[11:19] + old[20:]))
+    assert "(2 lines removed after line 9)" in shown and "(1 line removed after line 17)" in shown
+
+
 def test_the_runner_fetches_the_text_when_the_profile_shows_context():
     # A .ts file: the checks alone would fetch a Python one, for Bandit.
     gh = FakeGitHub(diff=DIFF.replace("x.py", "x.ts"), files={("x.ts", "a" * 40): TEXT})

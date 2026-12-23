@@ -563,7 +563,8 @@ def _excerpt(file: FileDiff, line: int, style: str, text: str | None = None) -> 
     shown = diffs.render(file, near or file.hunks, style=style)
     if len(shown) <= VERIFY_CHARS:
         whole = diffs.with_context(file, text, None)
-        if whole is file or not near:
+        # Of hunks that only remove lines, `render` shows a note each; joined, they'd get one, at the wrong line.
+        if whole is file or not any(l.kind == "+" for h in near for l in h.lines):
             return shown
         # Shown as one hunk: the lines follow each other, and `render` leaves out those of a hunk that only removes.
         lines = [l for h in whole.hunks for l in h.lines]
