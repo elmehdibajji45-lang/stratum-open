@@ -1,9 +1,11 @@
 import json
 
+import pytest
 from fakes import FakeGitHub, FakeModel
 from test_model import FakeSession
 
 from stratum_open.diff import parse_diff, render, with_context
+from stratum_open.engine import analyze
 from stratum_open.model import Model
 from stratum_open.policy import parse_policy
 from stratum_open.profiles import apply
@@ -65,6 +67,21 @@ def test_a_finding_on_a_context_line_is_about_the_whole_file():
     result = review(title="t", description="", files=[file], policy=policy, model=model, contents={"x.py": TEXT})
     assert "     3    line 3" in model.prompts[0][1]  # the model reads around the hunk
     assert {f.title: f.line_start for f in result.findings} == {"Wrong value": None, "Bad addition": 6}  # GitHub can't take line 3
+
+
+RENAMED = DIFF.replace("--- a/x.py", "similarity index 90%\nrename from old.py\nrename to x.py\n--- a/old.py")
+
+
+@pytest.mark.parametrize("diff", [DIFF, RENAMED])
+@pytest.mark.parametrize("file_reviews", [0, 1])
+def test_the_verifier_sees_the_code_around_the_change_that_the_review_saw(diff, file_reviews):
+    found = json.dumps({"summary": "", "findings": [
+        {"file": "x.py", "code": "added A", "line": 6, "severity": "high", "title": "Bad addition", "detail": "A is wrong.", "fix": "Fix it."}]})
+    model = FakeModel(found, *['{"findings": []}'] * file_reviews, '{"real": "yes"}')
+    policy = parse_policy(f"review:\n  profile: small\n  context_lines: 3\n  verify: strict\n  file_reviews: {file_reviews}\n  lens_files: 0\n")
+    result = analyze(title="t", description="", files=parse_diff(diff), policy=policy, model=model, contents={"x.py": TEXT})
+    assert "     3    line 3" in model.prompts[-1][1] and "The finding, on line 6:" in model.prompts[-1][1]
+    assert [f.line_start for f in result.findings] == [6]
 
 
 def test_the_runner_fetches_the_text_when_the_profile_shows_context():

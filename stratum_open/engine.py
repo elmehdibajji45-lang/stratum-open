@@ -31,8 +31,8 @@ from stratum_open.diff import FileDiff, sendable
 from stratum_open.findings import Finding, anchor_to_diff, assign_fingerprints, dedupe, fingerprint, rank, risk_score, severity_rank
 from stratum_open.model import is_model_failure
 from stratum_open.policy import Policy
-from stratum_open.review import VERIFY_PROMPTS, ReviewResult, _find, _norm, failed_call, review, shown, verify_findings
-from stratum_open.review_large import LargeReview, review_files, synthesize
+from stratum_open.review import VERIFY_PROMPTS, ReviewResult, _find, _norm, failed_call, review, shown, verify_findings, widened
+from stratum_open.review_large import MAX_FILE_TOKENS, LargeReview, review_files, synthesize
 
 MAX_SNIPPET = 300  # characters of the code a finding is on that are saved with it
 COVERED = "Covered by another finding on the same lines."  # why a finding left out for another is no longer reported
@@ -157,7 +157,8 @@ def analyze(
 
     # The chunked review verifies its own findings; the per-file passes' go through the same check here.
     if large is not None and large.findings and policy.review.verify in VERIFY_PROMPTS:
-        large.findings, dropped = verify_findings(large.findings, files, policy, model, large.calls, log)
+        wide = [widened(f, contents, policy, MAX_FILE_TOKENS) for f in files]
+        large.findings, dropped = verify_findings(large.findings, wide, policy, model, large.calls, log)
         large.dropped += dropped
 
     found = anchor_to_diff(checks + list(extra_findings) + (large.findings if large else []) + (result.findings if result else []), files)
