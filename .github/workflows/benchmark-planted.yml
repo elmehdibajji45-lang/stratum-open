@@ -110,7 +110,7 @@ jobs:
           STRATUM_OLLAMA_ROOT: ${{ runner.temp }}/ollama
         run: bash scripts/start-ollama.sh "$MODEL"
       - name: Replay verify on this shard's marked findings
-        # For bench/verify-wider only: not a benchmark run. Start it with clean=false, or every shard runs twice.
+        # For bench/verify-full only: not a benchmark run. Start it with clean=false, or every shard runs twice.
         env:
           MODEL: ${{ matrix.model }}
           SHARD: ${{ matrix.shard }}/${{ matrix.of }}
