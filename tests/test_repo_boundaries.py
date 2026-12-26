@@ -255,6 +255,17 @@ def test_either_side_of_a_rule_may_be_any_module(tmp_path):
         "`api` must not import `core`", "`api` must not import `db`"]
 
 
+def test_a_module_is_held_only_to_its_own_forbid_rule(tmp_path):
+    repo = write(tmp_path, CHECKOUT)
+    rules = policy('  forbid: ["api -> db", "core -> api"]\n')
+    core_to_db = change("server/core/config.py", "+from server.db import models", new=True)
+    assert boundary_findings([core_to_db], rules, repo) == []
+
+    core_to_api = change("server/core/config.py", "+from server.api import views", new=True)
+    [finding] = boundary_findings([core_to_api], rules, repo)
+    assert finding.title == "`core` must not import `api`"
+
+
 def test_an_import_the_pr_only_reformats_is_not_new(tmp_path):
     repo = write(tmp_path, CHECKOUT)
     diff = change("server/api/views.py", " import os", "-from server.db.models import User,Team", "+from server.db.models import Team, User")
