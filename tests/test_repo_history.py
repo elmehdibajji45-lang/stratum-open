@@ -220,6 +220,7 @@ def test_decision_points_leave_out_comments_and_strings():
         ("api/test_x.py", False),
         ("shop/tests.py", False),
         ("test.py", False),
+        ("src/werkzeug/test.py", True),
         ("shop/user_tests.py", False),
         ("src/parser/tests.rs", False),
         ("pkg/x_test.go", False),
