@@ -139,14 +139,47 @@ def is_source(path: str) -> bool:
     )
 
 
+def _leading_comments(lines: list[str]) -> str:
+    """Return leading comment text before the first non-comment line."""
+    leading: list[str] = []
+    in_block = False
+    for raw in lines:
+        s = raw.strip()
+        if not s:
+            continue
+        if in_block:
+            leading.append(s)
+            end = s.find("*/")
+            if end == -1:
+                continue
+            in_block = False
+            if s[end + 2 :].strip():
+                break
+            continue
+        if s.startswith(("//", "#")):
+            leading.append(s)
+            continue
+        if s.startswith("/*"):
+            leading.append(s)
+            end = s.find("*/", 2)
+            if end == -1:
+                in_block = True
+                continue
+            if s[end + 2 :].strip():
+                break
+            continue
+        break
+    return "\n".join(leading)
+
+
 def generated(text: str) -> bool:
     """A generator's header in the first lines, or lines too long to be written by hand."""
     lines = [line for line in text.splitlines() if line.strip()]
     if not lines:
         return False
     return (
-        bool(_GENERATED_HEADER.search("\n".join(lines[:5])))
-        or bool(_GO_GENERATED.search("\n".join(lines[:40])))
+        bool(_GENERATED_HEADER.search(_leading_comments(lines[:5])))
+        or bool(_GO_GENERATED.search(_leading_comments(lines)))
         or sum(map(len, lines)) / len(lines) > MINIFIED_LINE_CHARS
     )
 
