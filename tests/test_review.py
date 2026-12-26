@@ -242,6 +242,28 @@ def test_bad_parts_of_a_reply_are_dropped_not_passed_on():
     assert result.dropped == 3
 
 
+@pytest.mark.parametrize("name", [
+    "app/users.py (modified)",
+    "app/users.py (added)",
+    "app/users.py (deleted)",
+    "app/users.py (renamed)",
+    "app/users.py:6",
+    "app/users.py:6-7",
+])
+def test_finding_file_accepts_heading_status_and_line_suffix(name):
+    findings = [
+        {"file": "nope.py (modified)", "title": "x", "detail": "not in the diff"},
+        {"file": name, "title": "Matched", "detail": "kept", "line": 6, "severity": "medium", "category": "bug"},
+    ]
+    result = run(FakeModel(answer(findings=findings)))
+    assert [f.path for f in result.findings] == ["app/users.py"]
+    assert result.dropped == 1
+
+
+def test_finding_file_with_status_keeps_b_folder_prefix():
+    assert [f.path for f in named("b/app.py (modified)", {"b/app.py": "y = x / 0"}).findings] == ["b/app.py"]
+
+
 def named(file, added, **said):
     """A review of a PR that adds a line to each file of `added`, with a finding whose file the model wrote as `file`."""
     diff = "".join(f"diff --git a/{p} b/{p}\n--- a/{p}\n+++ b/{p}\n@@ -1 +1,2 @@\n x = 1\n+{line}\n" for p, line in added.items())
